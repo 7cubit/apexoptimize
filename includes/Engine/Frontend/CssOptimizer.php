@@ -137,6 +137,7 @@ class CssOptimizer implements ModuleInterface
         // Base URL for relative check / local domain check
         $site_url = site_url();
         $site_host = parse_url($site_url, PHP_URL_HOST);
+        $settings = $this->get_settings();
 
         foreach ($matches as $match) {
             $full_tag = $match[0];
@@ -144,6 +145,11 @@ class CssOptimizer implements ModuleInterface
 
             // Check if stylesheet (simple check if rel="stylesheet" is present)
             if (stripos($full_tag, 'rel="stylesheet"') === false && stripos($full_tag, "rel='stylesheet'") === false) {
+                continue;
+            }
+
+            // Skip handles marked as excluded by HandleExclusion
+            if (strpos($full_tag, 'data-apex-exclude') !== false) {
                 continue;
             }
 
@@ -156,7 +162,6 @@ class CssOptimizer implements ModuleInterface
             // Check if local
             if ($this->is_local($href, $site_host)) {
                 // Check if excluded by handle/filename
-                $settings = $this->get_settings();
                 $excluded = false;
                 foreach ($settings['excluded_handles'] as $handle) {
                     if (stripos($href, $handle) !== false) {
@@ -182,7 +187,7 @@ class CssOptimizer implements ModuleInterface
 
         // Combine and Minify
         // Cache key includes ALL file mtimes to ensure any file change busts cache
-        $mtimes = array_map('filemtime', $local_files);
+        $mtimes = array_map(static fn(string $f) => @filemtime($f) ?: 0, $local_files);
         $cache_filename = 'style-head-' . md5(implode('|', $local_files) . implode('|', $mtimes)) . '.css';
         $cached_url = $this->generate_cached_css($local_files, $cache_filename);
 
@@ -275,13 +280,24 @@ class CssOptimizer implements ModuleInterface
             return content_url('cache/apex/' . $filename);
         }
 
-        // Minify
-        $minifier = new Minify\CSS();
-        foreach ($files as $file) {
-            $minifier->add($file);
+        // Minify (guard against missing vendor lib or minifier errors —
+        // a failure here must never take down the page)
+        if (!class_exists(Minify\CSS::class)) {
+            $this->log('matthiasmullie/minify not installed; skipping CSS combine.', [], 'error');
+            return null;
         }
 
-        $minified_css = $minifier->minify();
+        try {
+            $minifier = new Minify\CSS();
+            foreach ($files as $file) {
+                $minifier->add($file);
+            }
+
+            $minified_css = $minifier->minify();
+        } catch (\Throwable $e) {
+            $this->log('CSS minification failed', ['error' => $e->getMessage()], 'error');
+            return null;
+        }
 
         if ($cache->set($filename, $minified_css)) {
             return content_url('cache/apex/' . $filename);

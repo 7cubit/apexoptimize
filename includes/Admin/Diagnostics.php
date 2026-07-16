@@ -43,14 +43,14 @@ class Diagnostics
     {
         $checks = [];
 
-        // PHP Version
+        // PHP Version (plugin requires 8.0)
         $php_version = PHP_VERSION;
-        $php_ok = version_compare($php_version, '7.4', '>=');
+        $php_ok = version_compare($php_version, '8.0', '>=');
         $checks['php_version'] = [
             'label' => 'PHP Version',
             'status' => $php_ok ? 'good' : 'warning',
             'value' => $php_version,
-            'message' => $php_ok ? '' : 'PHP 7.4+ recommended',
+            'message' => $php_ok ? '' : 'PHP 8.0+ required',
         ];
 
         // GD Extension
@@ -131,14 +131,14 @@ class Diagnostics
             'message' => $exec_ok ? '' : '30s+ recommended',
         ];
 
-        // WordPress Version
+        // WordPress Version (plugin requires 6.0)
         global $wp_version;
-        $wp_ok = version_compare($wp_version, '5.6', '>=');
+        $wp_ok = version_compare($wp_version, '6.0', '>=');
         $checks['wordpress_version'] = [
             'label' => 'WordPress Version',
             'status' => $wp_ok ? 'good' : 'warning',
             'value' => $wp_version,
-            'message' => $wp_ok ? '' : 'WP 5.6+ recommended',
+            'message' => $wp_ok ? '' : 'WP 6.0+ required',
         ];
 
         // Safe Mode Status

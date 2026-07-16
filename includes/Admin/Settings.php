@@ -43,14 +43,14 @@ class Settings
             'apex-optimize-admin',
             APEX_OPTIMIZE_URL . 'assets/css/admin.css',
             [],
-            (string) time()
+            APEX_OPTIMIZE_VERSION
         );
 
         wp_enqueue_script(
             'apex-optimize-admin',
             APEX_OPTIMIZE_URL . 'assets/js/admin.js',
             [],
-            (string) time(),
+            APEX_OPTIMIZE_VERSION,
             true
         );
 
@@ -127,9 +127,16 @@ class Settings
 
     /**
      * Sanitize settings.
+     *
+     * @param mixed $input Raw value from options.php or import — not guaranteed
+     *                     to be an array, so no type hint (strict_types).
      */
-    public function sanitize_settings(array $input): array
+    public function sanitize_settings($input): array
     {
+        if (!is_array($input)) {
+            $input = [];
+        }
+
         $output = [];
         $defaults = $this->get_defaults();
 
@@ -139,12 +146,24 @@ class Settings
                 $output[$key] = isset($input[$key]) ? (bool) $input[$key] : false;
             } elseif (is_string($default_value)) {
                 // Text fields (like excluded_urls)
-                $output[$key] = isset($input[$key]) ? sanitize_textarea_field($input[$key]) : '';
+                $output[$key] = isset($input[$key]) && is_scalar($input[$key])
+                    ? sanitize_textarea_field((string) $input[$key])
+                    : '';
             } else {
                 // Other types - use as-is with basic sanitization
-                $output[$key] = isset($input[$key]) ? sanitize_text_field($input[$key]) : $default_value;
+                $output[$key] = isset($input[$key]) && is_scalar($input[$key])
+                    ? sanitize_text_field((string) $input[$key])
+                    : $default_value;
             }
         }
+
+        // Enum: test_mode must be one of the known values
+        if (!in_array($output['test_mode'], ['off', 'query_param', 'ip_based'], true)) {
+            $output['test_mode'] = 'off';
+        }
+
+        // test_mode_param is used as a query-arg name — restrict charset
+        $output['test_mode_param'] = preg_replace('/[^A-Za-z0-9_-]/', '', $output['test_mode_param']) ?: 'apex_test';
 
         return $output;
     }
@@ -163,7 +182,7 @@ class Settings
         <div class="wrap apex-wrap">
             <div class="apex-header">
                 <h1><?php esc_html_e('Apex Optimize Dashboard', 'apex-optimize'); ?></h1>
-                <span>v1.0.0</span>
+                <span>v<?php echo esc_html(APEX_OPTIMIZE_VERSION); ?></span>
             </div>
 
             <form method="post" action="options.php">

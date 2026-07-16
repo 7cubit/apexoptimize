@@ -40,6 +40,10 @@ class ModuleManager
      */
     public function run(): void
     {
+        // Mark excluded handles on script/style loader tags so the
+        // frontend optimizers can accurately skip them.
+        (new \Apex\Optimize\Engine\Core\HandleExclusion())->init();
+
         $this->register_modules();
         $this->init_modules();
     }
@@ -81,14 +85,6 @@ class ModuleManager
      */
     private function init_modules(): void
     {
-        if (defined('WP_DEBUG') && WP_DEBUG) {
-            file_put_contents(
-                WP_CONTENT_DIR . '/apex_mm_debug.log',
-                date('Y-m-d H:i:s') . " init_modules called. Module count: " . count($this->modules) . "\n",
-                FILE_APPEND
-            );
-        }
-
         foreach ($this->modules as $module) {
             try {
                 // Inject RulesEngine if module has setter
@@ -96,13 +92,6 @@ class ModuleManager
                     $module->set_rules_engine($this->rules_engine);
                 }
 
-                if (defined('WP_DEBUG') && WP_DEBUG) {
-                    file_put_contents(
-                        WP_CONTENT_DIR . '/apex_mm_debug.log',
-                        date('Y-m-d H:i:s') . " Running module: " . $module->get_id() . "\n",
-                        FILE_APPEND
-                    );
-                }
                 $module->run();
             } catch (\Throwable $e) {
                 $this->log('Error running module', ['id' => $module->get_id(), 'error' => $e->getMessage()], 'error');

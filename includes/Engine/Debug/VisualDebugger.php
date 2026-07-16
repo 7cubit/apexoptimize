@@ -265,11 +265,13 @@ class VisualDebugger implements ModuleInterface
 
     private function get_test_mode_button(): string
     {
+        // add_query_arg()/remove_query_arg() reflect the raw REQUEST_URI,
+        // so their output MUST be escaped to prevent XSS.
         $is_test_mode = isset($_GET['apex_test']);
         if ($is_test_mode) {
-            return '<a href="' . remove_query_arg('apex_test') . '" class="apex-btn secondary">Exit Test Mode</a>';
+            return '<a href="' . esc_url(remove_query_arg('apex_test')) . '" class="apex-btn secondary">Exit Test Mode</a>';
         } else {
-            return '<a href="' . add_query_arg('apex_test', '1') . '" class="apex-btn secondary">Enable Test Mode</a>';
+            return '<a href="' . esc_url(add_query_arg('apex_test', '1')) . '" class="apex-btn secondary">Enable Test Mode</a>';
         }
     }
 

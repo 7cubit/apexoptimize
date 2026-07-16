@@ -37,9 +37,6 @@ class RulesEngine
         add_action('save_post', [$this, 'auto_purge']);
         add_action('comment_post', [$this, 'auto_purge']);
         add_action('switch_theme', [$this, 'auto_purge']);
-
-        // Error Handler for Safe Mode
-        add_action('shutdown', [$this, 'check_shutdown_error']);
     }
 
     /**
@@ -243,27 +240,22 @@ class RulesEngine
 
     /**
      * Auto purge cache on content update.
+     *
+     * @param mixed $post_id Post ID from save_post; other hooks pass different
+     *                       first arguments (e.g. switch_theme passes a string),
+     *                       so no type hint here.
      */
-    public function auto_purge(): void
+    public function auto_purge($post_id = 0): void
     {
-        // Debounce logic could go here, but for now direct purge
-        $this->file_cache->clear();
-        $this->log('Cache auto-purged due to content update.');
-    }
-
-    /**
-     * Shutdown function to detect fatal errors and potentially disable safe mode.
-     */
-    public function check_shutdown_error(): void
-    {
-        $error = error_get_last();
-        if ($error && in_array($error['type'], [E_ERROR, E_PARSE, E_COMPILE_ERROR, E_CORE_ERROR])) {
-            // Check if error file is within our plugin
-            if (strpos($error['file'], 'apex-optimize') !== false) {
-                // Log fatal error for debugging
-                error_log('[Apex Optimize Safe Mode] Critical error detected: ' . $error['message']);
-                // Potential Logic: update_option('apex_optimize_safe_mode', true);
+        // Don't purge for revisions or autosaves — only real content updates
+        if (current_filter() === 'save_post' && is_numeric($post_id) && (int) $post_id > 0) {
+            $post_id = (int) $post_id;
+            if (wp_is_post_revision($post_id) || wp_is_post_autosave($post_id)) {
+                return;
             }
         }
+
+        $this->file_cache->clear();
+        $this->log('Cache auto-purged due to content update.');
     }
 }

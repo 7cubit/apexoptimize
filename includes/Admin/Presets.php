@@ -138,6 +138,9 @@ class Presets
             }
         }
 
+        // Run through the same sanitizer as a normal settings save
+        $current = (new Settings())->sanitize_settings($current);
+
         update_option('apex_optimize_options', $current);
 
         wp_send_json_success([

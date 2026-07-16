@@ -158,7 +158,8 @@ class FontOptimizer implements ModuleInterface
                 if ($settings['google_fonts_swap']) {
                     // Add display=swap if not present
                     if (strpos($url, 'display=') === false) {
-                        $new_url = $url . '&display=swap';
+                        $separator = strpos($url, '?') !== false ? '&' : '?';
+                        $new_url = $url . $separator . 'display=swap';
                         $full_tag = str_replace($url, $new_url, $full_tag);
                     }
                 }

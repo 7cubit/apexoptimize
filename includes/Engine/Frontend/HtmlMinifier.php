@@ -110,22 +110,16 @@ class HtmlMinifier implements ModuleInterface
         }
 
         self::$original_size = strlen($buffer);
+        $original = $buffer;
 
-        // 1. Remove HTML comments, but preserve IE conditional comments
-        // Matches <!-- ... -->, avoiding <![if ...]> and <![endif]>
-        $buffer = preg_replace('/<!--(?!\s*(?:\[if [^\]]+]|<!|>))(?:(?!-->).)*-->/s', '', $buffer);
-
-        // 2. Collapse whitespace
-        // We need to be careful not to touch <pre>, <textarea>, <script>, <style>
-        // A robust regex approach is complex, but requested.
-
+        // 1. Extract protected tags FIRST so comment/whitespace handling can't
+        // mangle inline scripts, styles, or preformatted content.
         $protected_tags = ['pre', 'textarea', 'script', 'style', 'code'];
         $placeholders = [];
 
-        // Extract protected tags and replace with placeholders
         foreach ($protected_tags as $tag) {
             $buffer = preg_replace_callback(
-                '#<' . $tag . '[^>]*>.*?</' . $tag . '>#is',
+                '#<' . $tag . '\b[^>]*>.*?</' . $tag . '\s*>#is',
                 function ($matches) use (&$placeholders) {
                     $placeholder = '___APEX_PROTECTED_' . count($placeholders) . '___';
                     $placeholders[$placeholder] = $matches[0];
@@ -135,11 +129,22 @@ class HtmlMinifier implements ModuleInterface
             );
         }
 
-        // Collapse whitespace in the rest
-        // Replace multiple spaces/newlines with a single space, but handle > < connections
+        // 2. Remove HTML comments, but preserve IE conditional comments
+        // Matches <!-- ... -->, avoiding <![if ...]> and <![endif]>
+        if ($this->get_settings()['remove_comments']) {
+            $buffer = preg_replace('/<!--(?!\s*(?:\[if [^\]]+]|<!|>))(?:(?!-->).)*-->/s', '', $buffer) ?? $buffer;
+        }
+
+        // 3. Collapse whitespace runs to a single space. We deliberately keep
+        // one space between tags: removing it entirely ("> <" -> "><") changes
+        // rendering of inline elements (links, buttons, spans).
         $buffer = preg_replace('/\s+/', ' ', $buffer);
-        $buffer = preg_replace('/> \s+</', '><', $buffer);
-        $buffer = preg_replace('/> </', '><', $buffer);
+
+        // A regex failure (null) must never blank the page — fall back to the
+        // original markup.
+        if ($buffer === null) {
+            return $original;
+        }
 
         // Restore protected tags
         if (!empty($placeholders)) {

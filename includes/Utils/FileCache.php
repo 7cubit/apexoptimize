@@ -33,12 +33,37 @@ class FileCache
         if (!file_exists($this->cache_dir)) {
             if (!mkdir($this->cache_dir, 0755, true) && !is_dir($this->cache_dir)) {
                 $this->log('Failed to create cache directory: ' . $this->cache_dir);
+                return;
             }
+        }
+
+        // Prevent directory listing on servers that allow it
+        $index = $this->cache_dir . 'index.php';
+        if (!file_exists($index)) {
+            @file_put_contents($index, "<?php // Silence is golden.\n");
         }
     }
 
     /**
-     * Write content to a file in the cache directory.
+     * Sanitize a cache filename: no directory components, safe charset only.
+     *
+     * @param string $filename
+     * @return string|null Null if the name is invalid.
+     */
+    private function sanitize_filename(string $filename): ?string
+    {
+        $safe = basename($filename);
+
+        if ($safe === '' || $safe !== $filename || !preg_match('/^[A-Za-z0-9._-]+$/', $safe) || strpos($safe, '..') !== false) {
+            $this->log('Rejected unsafe cache filename', ['filename' => $filename], 'error');
+            return null;
+        }
+
+        return $safe;
+    }
+
+    /**
+     * Write content to a file in the cache directory (atomically).
      *
      * @param string $filename
      * @param string $content
@@ -46,13 +71,27 @@ class FileCache
      */
     public function set(string $filename, string $content): bool
     {
-        $file_path = $this->cache_dir . $filename;
-        $result = file_put_contents($file_path, $content);
+        $filename = $this->sanitize_filename($filename);
+        if ($filename === null) {
+            return false;
+        }
 
-        if ($result === false) {
+        $file_path = $this->cache_dir . $filename;
+
+        // Write to a temp file then rename: readers never see a partial file.
+        $tmp_path = $file_path . '.' . uniqid('tmp', true);
+        if (file_put_contents($tmp_path, $content) === false) {
             $this->log('Failed to write to cache file: ' . $filename);
             return false;
         }
+
+        if (!rename($tmp_path, $file_path)) {
+            @unlink($tmp_path);
+            $this->log('Failed to finalize cache file: ' . $filename);
+            return false;
+        }
+
+        @chmod($file_path, 0644);
 
         return true;
     }
@@ -65,6 +104,11 @@ class FileCache
      */
     public function get(string $filename): ?string
     {
+        $filename = $this->sanitize_filename($filename);
+        if ($filename === null) {
+            return null;
+        }
+
         $file_path = $this->cache_dir . $filename;
 
         if (!file_exists($file_path)) {
@@ -84,6 +128,11 @@ class FileCache
      */
     public function delete(string $filename): bool
     {
+        $filename = $this->sanitize_filename($filename);
+        if ($filename === null) {
+            return false;
+        }
+
         $file_path = $this->cache_dir . $filename;
 
         if (file_exists($file_path)) {
@@ -121,8 +170,11 @@ class FileCache
 
         foreach ($files as $fileinfo) {
             $todo = ($fileinfo->isDir() ? 'rmdir' : 'unlink');
-            $todo($fileinfo->getRealPath());
+            @$todo($fileinfo->getRealPath());
         }
+
+        // Restore the index.php listing guard
+        $this->ensure_cache_dir_exists();
 
         return true;
     }

@@ -37,7 +37,7 @@ class ImportExport
 
         $export_data = [
             'plugin' => 'apex-optimize',
-            'version' => '1.0.0',
+            'version' => APEX_OPTIMIZE_VERSION,
             'exported_at' => current_time('mysql'),
             'site_url' => home_url(),
             'settings' => $options,
@@ -71,34 +71,41 @@ class ImportExport
         // Check for uploaded file
         if (!isset($_FILES['apex_import_file']) || $_FILES['apex_import_file']['error'] !== UPLOAD_ERR_OK) {
             set_transient('apex_import_error', 'No file uploaded or upload error.', 30);
-            wp_redirect($redirect_url);
+            wp_safe_redirect($redirect_url);
             exit;
         }
 
         $file = $_FILES['apex_import_file'];
 
+        // Only accept genuine uploads, capped at 1 MB (settings are tiny)
+        if (!is_uploaded_file($file['tmp_name']) || (int) $file['size'] > MB_IN_BYTES) {
+            set_transient('apex_import_error', 'Invalid upload.', 30);
+            wp_safe_redirect($redirect_url);
+            exit;
+        }
+
         // Validate file type
         $file_info = wp_check_filetype($file['name']);
         if ($file_info['ext'] !== 'json') {
             set_transient('apex_import_error', 'Invalid file type. Please upload a JSON file.', 30);
-            wp_redirect($redirect_url);
+            wp_safe_redirect($redirect_url);
             exit;
         }
 
         // Read and parse JSON
         $content = file_get_contents($file['tmp_name']);
-        $data = json_decode($content, true);
+        $data = is_string($content) ? json_decode($content, true) : null;
 
-        if (json_last_error() !== JSON_ERROR_NONE) {
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($data)) {
             set_transient('apex_import_error', 'Invalid JSON: ' . json_last_error_msg(), 30);
-            wp_redirect($redirect_url);
+            wp_safe_redirect($redirect_url);
             exit;
         }
 
         // Validate structure
         if (!$this->validate_import_data($data)) {
             set_transient('apex_import_error', 'Invalid settings file format.', 30);
-            wp_redirect($redirect_url);
+            wp_safe_redirect($redirect_url);
             exit;
         }
 
@@ -112,7 +119,7 @@ class ImportExport
         update_option(self::OPTION_NAME, $sanitized);
 
         set_transient('apex_import_success', true, 30);
-        wp_redirect($redirect_url);
+        wp_safe_redirect($redirect_url);
         exit;
     }
 

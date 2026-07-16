@@ -169,14 +169,16 @@ class JsOptimizer implements ModuleInterface
             // Skip Delay if Bot
             if ($settings['delay_js'] && !$this->is_bot) {
                 // Change type to apex/lazy and src to data-src
-                $new_tag = preg_replace('/<script/i', '<script type="apex/lazy"', $new_tag);
-                $new_tag = str_replace('src=', 'data-src=', $new_tag);
+                $new_tag = preg_replace('/<script\b/i', '<script type="apex/lazy"', $new_tag, 1);
+                // Word boundary so an existing data-src attribute isn't corrupted
+                $new_tag = preg_replace('/(\s)src\s*=/i', '$1data-src=', $new_tag, 1);
                 // Remove defer/async if present to avoid conflicts when swapped back
-                $new_tag = preg_replace('/\s(defer|async)/i', '', $new_tag);
+                $new_tag = preg_replace('/\s(defer|async)(?=[\s>])/i', '', $new_tag);
             } elseif ($settings['defer_js']) {
-                // Add defer if not present
-                if (stripos($new_tag, 'defer') === false) {
-                    $new_tag = str_replace('<script', '<script defer', $new_tag);
+                // Add defer if not present as an attribute (don't match "defer"
+                // appearing inside a src URL)
+                if (!preg_match('/<script\b[^>]*\sdefer[\s>=]/i', $new_tag)) {
+                    $new_tag = preg_replace('/<script\b/i', '<script defer', $new_tag, 1);
                 }
             }
 

@@ -62,7 +62,12 @@ class ImageOptimizer implements ModuleInterface
             'lcp_protection' => 3, // Skip first 3 images
             'webp_rewrite' => $options['webp_replace'] ?? false,
             'fix_missing_dims' => true,
-            'allow_svg' => true,
+            /**
+             * SVG uploads are disabled by default: SVG is an XML format that can
+             * embed scripts, so allowing it is an XSS risk. Opt in via filter:
+             * add_filter('apex_optimize_allow_svg', '__return_true');
+             */
+            'allow_svg' => (bool) apply_filters('apex_optimize_allow_svg', false),
         ];
     }
 
@@ -71,17 +76,9 @@ class ImageOptimizer implements ModuleInterface
      */
     public function run(): void
     {
-        if (defined('WP_DEBUG') && WP_DEBUG) {
-            file_put_contents(
-                WP_CONTENT_DIR . '/apex_image_debug.log',
-                date('Y-m-d H:i:s') . " ImageOptimizer::run() executed.\n",
-                FILE_APPEND
-            );
-        }
-
         add_action('template_redirect', [$this, 'start_buffering'], 4); // Priority 4: Runs first on raw HTML
 
-        // SVG Support
+        // SVG Support (opt-in, see get_settings)
         add_filter('upload_mimes', [$this, 'allow_svg_upload']);
         add_filter('wp_handle_upload_prefilter', [$this, 'sanitize_upload']);
     }
@@ -91,14 +88,6 @@ class ImageOptimizer implements ModuleInterface
      */
     public function start_buffering(): void
     {
-        if (defined('WP_DEBUG') && WP_DEBUG) {
-            file_put_contents(
-                WP_CONTENT_DIR . '/apex_image_debug.log',
-                date('Y-m-d H:i:s') . " start_buffering called. is_admin: " . (is_admin() ? 'YES' : 'NO') . ", is_feed: " . (is_feed() ? 'YES' : 'NO') . "\n",
-                FILE_APPEND
-            );
-        }
-
         if (is_admin() || is_feed()) {
             return;
         }
@@ -119,15 +108,6 @@ class ImageOptimizer implements ModuleInterface
      */
     public function process_images(string $buffer): string
     {
-        if (defined('WP_DEBUG') && WP_DEBUG) {
-            // DEBUG: Uncomment to verify this is called
-            file_put_contents(
-                WP_CONTENT_DIR . '/apex_image_debug.log',
-                date('Y-m-d H:i:s') . " process_images called. Buffer length: " . strlen($buffer) . "\n",
-                FILE_APPEND
-            );
-        }
-
         if (trim($buffer) === '') {
             return $buffer;
         }
@@ -149,16 +129,8 @@ class ImageOptimizer implements ModuleInterface
             $buffer
         );
 
-        if (defined('WP_DEBUG') && WP_DEBUG) {
-            // DEBUG: Log replacement count
-            file_put_contents(
-                WP_CONTENT_DIR . '/apex_image_debug.log',
-                date('Y-m-d H:i:s') . " Processed " . $this->image_counter . " images.\n",
-                FILE_APPEND
-            );
-        }
-
-        return $result;
+        // preg_replace_callback returns null on regex failure (e.g. backtrack limit)
+        return $result ?? $buffer;
     }
 
     /**
@@ -172,9 +144,6 @@ class ImageOptimizer implements ModuleInterface
     private function process_single_image(string $full_tag, string $attributes_str, array $settings): string
     {
         $this->image_counter++;
-
-        // DEBUG: Log image processing
-        // file_put_contents(WP_CONTENT_DIR . '/apex_debug.log', "Processing: " . substr($full_tag, 0, 50) . "...\n", FILE_APPEND);
 
         // Parse attributes
         $attributes = [];
@@ -369,6 +338,13 @@ class ImageOptimizer implements ModuleInterface
                 break;
             case 'image/png':
                 $image = @imagecreatefrompng($source);
+                if ($image) {
+                    // Preserve transparency: palette PNGs must be converted to
+                    // truecolor and alpha blending disabled before saving.
+                    @imagepalettetotruecolor($image);
+                    @imagealphablending($image, false);
+                    @imagesavealpha($image, true);
+                }
                 break;
         }
 
@@ -376,7 +352,14 @@ class ImageOptimizer implements ModuleInterface
             // Convert to WebP with 80% quality
             $result = @imagewebp($image, $destination, 80);
             @imagedestroy($image);
-            return $result;
+
+            // imagewebp can return true but write a 0-byte file on failure
+            if ($result && filesize($destination) === 0) {
+                @unlink($destination);
+                return false;
+            }
+
+            return (bool) $result;
         }
 
         return false;
@@ -384,13 +367,7 @@ class ImageOptimizer implements ModuleInterface
 
     /**
      * Convert URL to local path.
-     * 
-     * @param string $url
-     * @return string|null
-     */
-    /**
-     * Convert URL to local path.
-     * 
+     *
      * @param string $url
      * @return string|null
      */
@@ -401,8 +378,14 @@ class ImageOptimizer implements ModuleInterface
 
         // 2. Fallback: Parse path directly to handle port mismatches (localhost:8000 vs localhost:8080)
         $url_path = parse_url($url, PHP_URL_PATH);
-        if (!$url_path)
+        if (!$url_path) {
             return null;
+        }
+
+        // Reject any traversal attempts before mapping to the filesystem
+        if (strpos($url_path, '..') !== false) {
+            return null;
+        }
 
         // Normalize: /wp-content/...
         // Check if it starts with wp-content or standard upload path
@@ -439,21 +422,48 @@ class ImageOptimizer implements ModuleInterface
 
     /**
      * Sanitize uploaded file (SVG).
+     *
+     * Strips active content (scripts, event handlers, external references)
+     * from SVG uploads. If the file still looks dangerous after cleaning,
+     * the upload is rejected outright.
      */
     public function sanitize_upload(array $file): array
     {
-        if ($file['type'] === 'image/svg+xml') {
-            $path = $file['tmp_name'];
-            if (file_exists($path)) {
-                $content = file_get_contents($path);
-                // Strip <script> tags
-                // Basic sanitization
-                $clean = preg_replace('/<script[\s\S]*?>[\s\S]*?<\/script>/i', '', $content);
-                // remove on* attributes
-                $clean = preg_replace('/\son\w+="[^"]*"/', '', $clean);
-                file_put_contents($path, $clean);
-            }
+        if (($file['type'] ?? '') !== 'image/svg+xml') {
+            return $file;
         }
+
+        $path = $file['tmp_name'] ?? '';
+        if ($path === '' || !file_exists($path)) {
+            return $file;
+        }
+
+        $content = file_get_contents($path);
+        if ($content === false) {
+            $file['error'] = __('Could not read SVG file for sanitization.', 'apex-optimize');
+            return $file;
+        }
+
+        // Strip <script> blocks (self-closing or paired)
+        $clean = preg_replace('/<script\b[^>]*>[\s\S]*?<\/script\s*>|<script\b[^>]*\/>/i', '', $content);
+        // Strip <foreignObject> blocks (can embed arbitrary HTML)
+        $clean = preg_replace('/<foreignObject\b[^>]*>[\s\S]*?<\/foreignObject\s*>/i', '', $clean);
+        // Remove on* event attributes (double-quoted, single-quoted, unquoted)
+        $clean = preg_replace('/\son\w+\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', $clean);
+        // Neutralize javascript: and data: URIs in href/xlink:href
+        $clean = preg_replace('/((?:xlink:)?href)\s*=\s*(["\'])\s*(?:javascript|data)\s*:[^"\']*\2/i', '$1=$2#$2', $clean);
+        // Remove external entity/DTD declarations (XXE)
+        $clean = preg_replace('/<!DOCTYPE[\s\S]*?>/i', '', $clean);
+        $clean = preg_replace('/<!ENTITY[\s\S]*?>/i', '', $clean);
+
+        // Reject if anything dangerous survived (or a regex failed)
+        if ($clean === null || preg_match('/<script|onload\s*=|javascript\s*:/i', $clean)) {
+            $file['error'] = __('SVG upload rejected: file contains active content that cannot be sanitized.', 'apex-optimize');
+            return $file;
+        }
+
+        file_put_contents($path, $clean);
+
         return $file;
     }
 
